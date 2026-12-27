@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>Claude Switcher v1.3.2</title>
+<style>
+:root{
+  --accent:#f2823a;--on-accent:#111;--bg:#14161a;--text:#e8e6e1;--dim:#8c919b;
+  --ta:#ffb347;--tb:#ff5e62;--ok:#4fbf80;--wait:#e0a030;--err:#e5605a;
+  --panel:color-mix(in srgb,var(--bg) 92%,var(--text));
+  --sel:color-mix(in srgb,var(--bg) 84%,var(--text));
+  --line:color-mix(in srgb,var(--bg) 78%,var(--text));
+}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;background:var(--bg);color:var(--text);font:14px "Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column;user-select:none;width:270px;overflow:hidden}
+header{display:flex;align-items:center;justify-content:space-between;padding:12px 10px 6px 14px;gap:4px}
+.title{font-size:26px;font-weight:800;letter-spacing:-.5px;line-height:1.1;white-space:nowrap;
+  background:linear-gradient(90deg,var(--ta),var(--tb));-webkit-background-clip:text;background-clip:text;color:transparent;
+  filter:drop-shadow(0 0 10px color-mix(in srgb,var(--tb) 45%,transparent))}
+.hb{display:flex;flex-direction:column;gap:4px}
+button{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:7px;padding:5px 9px;font:inherit;cursor:pointer}
+button:hover{background:var(--sel)}
+.ic{padding:2px 7px;font-size:13px}
+.primary{background:var(--accent);color:var(--on-accent);border:0;font-weight:700;font-size:15px;padding:11px;margin:6px 10px 8px}
+.primary:hover{background:var(--accent);filter:brightness(1.1)}
+.ghost{border:2px solid var(--accent);color:var(--accent);background:transparent;font-weight:700;font-size:14px;padding:10px;margin:8px 10px 12px}
+.ghost:hover{background:color-mix(in srgb,var(--accent) 15%,transparent)}
+#list{flex:1;overflow-y:auto;padding:0 10px}
+.acc{padding:10px 12px;border-radius:8px;margin-bottom:6px;cursor:pointer;border:1px solid transparent;border-left:3px solid transparent}
+.acc:hover{background:var(--card-h,var(--panel))}
+.acc.sel{background:var(--card,var(--sel));border-color:var(--line);border-left-color:var(--accent)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.name{font-weight:700;font-size:15px;color:var(--name-c,var(--text));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.status{font-variant-numeric:tabular-nums;font-size:13px;margin-top:3px;font-weight:600}
+.ok{color:var(--ok)}.wait{color:var(--wait)}.err{color:var(--err)}
+.bar{height:6px;border-radius:3px;background:var(--line);margin:7px 0 4px;overflow:hidden;display:none}
+.bar i{display:block;height:100%;width:0;border-radius:3px;transition:width .4s}
+.u{font-size:12px;color:var(--dim);line-height:1.35;font-variant-numeric:tabular-nums}
+.u.warn{color:var(--wait);font-weight:600}
+.tools{display:none;gap:4px}
+.acc:hover .tools,.acc.sel .tools{display:flex}
+input{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px;font:inherit}
+input[type=color]{padding:0;height:28px;width:50px;cursor:pointer;flex:none}
+.overlay{position:fixed;top:0;left:0;bottom:0;width:270px;background:#000b;display:none;align-items:center;justify-content:center;padding:10px;z-index:5}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;width:100%;max-height:96vh;overflow-y:auto}
+.box h2{font-size:14px;margin:0 0 10px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px}
+label{display:block;color:var(--dim);font-size:12px;margin:10px 0 4px}
+.crow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:7px 0;font-size:13px}
+.btns{display:flex;gap:6px;margin-top:12px}.btns button{flex:1}
+.hint{color:var(--dim);font-size:12px;line-height:1.4;margin:0 0 10px}
+.pick{display:block;width:100%;text-align:left;margin-bottom:6px;padding:9px 10px}
+.pick small{display:block;margin-top:2px}
+.modes{display:flex;gap:6px;margin-top:8px}.modes button{flex:1;font-size:12px;padding:4px 6px}
+.msg{margin-top:5px}
+#nav{position:fixed;left:270px;right:0;top:0;height:40px;background:var(--panel);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:6px;padding:0 10px}
+#nav button{font-size:17px;padding:2px 11px;line-height:1.3}
+#nav button:disabled{opacity:.35;cursor:default}
+#host{color:var(--dim);font-size:13px;margin-left:8px}
+.sw{height:34px;border:2px solid var(--line)}
+</style></head><body>
+
+<header><span class="title">Claude Switcher</span>
+  <span class="hb"><button class="ic" onclick="openS()" title="Настройки">⚙</button><button class="ic" onclick="api.refresh()" title="Обновить расход лимитов">⟳</button></span>
+</header>
+<button class="primary" onclick="api.add()">＋ Добавить аккаунт</button>
+<div id="list"></div>
+<button class="ghost" style="margin-bottom:0" onclick="openH()">⇄ Подхватить чат</button>
+
+<div id="nav"><button id="nb" onclick="api.nav('back')" title="Назад (Alt+←)" disabled>←</button><button id="nf" onclick="api.nav('fwd')" title="Вперёд (Alt+→)" disabled>→</button><button onclick="api.nav('reload')" title="Обновить">⟳</button><button onclick="api.nav('home')" title="На главную claude.ai">⌂</button><span id="host"></span></div>
+
+<div class="overlay" id="mT"><div class="box">
+  <h2 id="tT"></h2><div class="grid" id="pre"></div>
+  <label>Сбросится в (время на часах)</label>
+  <div class="row"><input type="time" id="clock"><button onclick="setClock()">Ок</button></div>
+  <label>Или через (часы : минуты)</label>
+  <div class="row"><input id="dur" placeholder="2:30"><button onclick="setDur()">Ок</button></div>
+  <div class="btns"><button onclick="setT(null)">Снять таймер</button><button onclick="closeAll()">Закрыть</button></div>
+</div></div>
+
+<div class="overlay" id="mS"><div class="box">
+  <h2>Внешний вид</h2><div class="grid" id="themes"></div>
+  <div id="cols"></div>
+  <div class="btns"><button onclick="resetCols()">Сбросить</button><button onclick="closeAll()">Готово</button></div>
+</div></div>
+
+<div class="overlay" id="mH"><div class="box">
+  <h2>Подхватить чат на…</h2>
+  <p class="hint">Текущий чат целиком отправится новым сообщением в другой аккаунт, и Claude там продолжит с того места, где вы остановились. Переносится только текст: файлы, картинки и артефакты не передаются.</p>
+  <div id="hBody"></div>
+  <div class="btns" id="hBtns"><button onclick="closeAll()">Отмена</button></div>
+</div></div>
+
+<script>
+const DEF={accent:'#f2823a',bg:'#14161a',name:null,card:null,ok:'#4fbf80',wait:'#e0a030',titleA:'#ffb347',titleB:'#ff5e62'};
+let S={accounts:[],active:null,settings:{...DEF}}, cur=null;
+const pendingDel=new Set(), $=id=>document.getElementById(id);
+api.onState(s=>{
+  S=s;applyTheme(S.settings);
+  if(document.activeElement&&document.activeElement.closest&&document.activeElement.closest('#list'))return;
+  render();
+});
+
+const lum=hex=>{const n=parseInt(hex.slice(1),16);return (0.299*(n>>16&255)+0.587*(n>>8&255)+0.114*(n&255))/255};
+function mix(a,b,t){const A=parseInt(a.slice(1),16),B=parseInt(b.slice(1),16),f=s=>Math.round((A>>s&255)*(1-t)+(B>>s&255)*t);return '#'+[16,8,0].map(s=>f(s).toString(16).padStart(2,'0')).join('')}
+function applyTheme(s){
+  const r=document.documentElement.style, light=lum(s.bg)>0.5, text=light?'#1a1a1a':'#e8e6e1';
+  r.setProperty('--accent',s.accent);r.setProperty('--bg',s.bg);
+  r.setProperty('--on-accent',lum(s.accent)>0.6?'#111':'#fff');
+  r.setProperty('--text',text);r.setProperty('--dim',light?'#666':'#8c919b');
+  r.setProperty('--ok',s.ok);r.setProperty('--wait',s.wait);
+  r.setProperty('--ta',s.titleA);r.setProperty('--tb',s.titleB);
+  if(s.name)r.setProperty('--name-c',s.name);else r.removeProperty('--name-c');
+  if(s.card){r.setProperty('--card',s.card);r.setProperty('--card-h',mix(s.card,s.bg,0.45))}
+  else{r.removeProperty('--card');r.removeProperty('--card-h')}
+}
+const pad=n=>String(n).padStart(2,'0');
+const fmt=ms=>{const t=Math.max(0,Math.ceil(ms/1000));return Math.floor(t/3600)+':'+pad(Math.floor(t%3600/60))+':'+pad(t%60)};
+const hm=ms=>{const m=Math.max(0,Math.round(ms/60000)),h=Math.floor(m/60);return h?h+' ч '+pad(m%60)+' м':m+' м'};
+const dh=ms=>{const h=Math.floor(ms/3600000);return h>=24?Math.floor(h/24)+' д '+(h%24)+' ч':hm(ms)};
+const limited=a=>a.until&&a.until>Date.now();
+
+function render(){
+  const l=$('list');l.innerHTML='';
+  S.accounts.forEach(a=>{
+    const d=document.createElement('div');
+    d.className='acc'+(a.id===S.active?' sel':'');
+    d.dataset.id=a.id;
+    d.onclick=()=>api.select(a.id);
+    d.innerHTML='<div class="row"><span class="name"></span><span class="tools"><button class="ic" title="Таймер">⏱</button><button class="ic" title="Переименовать">✎</button><button class="ic" title="Удалить">✕</button></span></div><div class="status"></div><div class="bar"><i></i></div><div class="u u1"></div><div class="u u2"></div><div class="u u3"></div><div class="modes"><button title="Открыть сайт Claude в этом окне">🌐 Сайт</button><button title="Отдельное окно приложения Claude Desktop">🖥 Приложение</button></div><div class="u err msg"></div>';
+    d.querySelector('.name').textContent=a.name;
+    const [bt,br,bx,bw,bd]=d.querySelectorAll('button');
+    bw.onclick=e=>{e.stopPropagation();api.select(a.id)};
+    bd.onclick=e=>{e.stopPropagation();launch(a,d.querySelector('.msg'),false)};
+    bt.onclick=e=>{e.stopPropagation();openT(a.id)};
+    br.onclick=e=>{e.stopPropagation();rename(d,a)};
+    bx.onclick=e=>{e.stopPropagation();
+      if(S.accounts.length<2)return;
+      if(pendingDel.has(a.id)){pendingDel.delete(a.id);api.remove(a.id)}
+      else{pendingDel.add(a.id);setTimeout(()=>{pendingDel.delete(a.id);tick()},3000);tick()}
+    };
+    l.appendChild(d);
+  });
+  tick();
+}
+async function launch(a,msg,pick){
+  msg.className='u msg';msg.textContent=pick?'Выбери Claude.exe…':'Запускаю приложение…';
+  let r;try{r=await api.launch(a.id,pick)}catch{r={ok:false,err:'Ошибка запуска.'}}
+  if(r.ok){msg.className='u ok msg';msg.textContent='Окно приложения открыто: войди в аккаунт в нём.';setTimeout(()=>{msg.textContent=''},8000);return}
+  msg.className='u err msg';msg.textContent=r.err||'Не получилось.';
+  if(r.canPick){
+    const b=document.createElement('button');b.textContent='Указать Claude.exe вручную';b.style.cssText='display:block;margin-top:6px;font-size:12px';
+    b.onclick=e=>{e.stopPropagation();launch(a,msg,true)};msg.appendChild(b);
+  }
+}
+api.onNav(s=>{$('nb').disabled=!s.back;$('nf').disabled=!s.fwd;$('host').textContent=(s.loading?'Загрузка… ':'')+s.host});
+function rename(d,a){
+  const el=d.querySelector('.name'),i=document.createElement('input');
+  i.value=a.name;i.onclick=e=>e.stopPropagation();el.replaceWith(i);i.focus();i.select();
+  i.onblur=()=>api.rename(a.id,i.value);
+  i.onkeydown=e=>{if(e.key==='Enter')i.blur();if(e.key==='Escape'){i.value=a.name;i.blur()}};
+}
+function tick(){
+  const now=Date.now();
+  document.querySelectorAll('.acc').forEach(d=>{
+    const a=S.accounts.find(x=>x.id===d.dataset.id);if(!a)return;
+    const st=d.querySelector('.status'),bar=d.querySelector('.bar'),fill=bar.firstChild;
+    const u1=d.querySelector('.u1'),u2=d.querySelector('.u2'),u3=d.querySelector('.u3');
+    if(pendingDel.has(a.id)){st.textContent='Нажми ✕ ещё раз, чтобы удалить';st.className='status err'}
+    else if(limited(a)){st.textContent='Лимит: ещё '+fmt(a.until-now);st.className='status wait'}
+    else{st.textContent='Доступен';st.className='status ok'}
+    u1.textContent=u2.textContent=u3.textContent='';u2.className='u u2';bar.style.display='none';
+    const u=a.usage;
+    if(!u){u1.textContent='Считаю расход лимита…';return}
+    if(u.err){u1.textContent='Нет данных о лимите (войди в аккаунт)';return}
+    const f=u.five;
+    if(f){
+      bar.style.display='block';fill.style.width=f.pct+'%';
+      fill.style.background=f.pct>=85?'var(--err)':f.pct>=60?'var(--wait)':'var(--ok)';
+      u1.textContent='5 ч: потрачено '+Math.round(f.pct)+'% · осталось '+Math.round(100-f.pct)+'%'+(f.resets&&f.resets>now?' · сброс через '+hm(f.resets-now):'');
+      if(f.pct<100&&u.rate!=null){
+        if(u.rate<0.3)u2.textContent='Сейчас почти не тратится';
+        else{
+          const eta=u.etaMs!=null?Math.max(0,u.etaMs-(now-u.t)):null;
+          let t='Темп ≈ '+(u.rate>=10?Math.round(u.rate):u.rate.toFixed(1))+'%/ч';
+          if(eta!=null){t+=' · хватит ещё на ~'+hm(eta);if(f.resets&&eta<f.resets-now)u2.classList.add('warn')}
+          u2.textContent=t;
+        }
+      }
+    }
+    if(u.week)u3.textContent='Неделя: '+Math.round(u.week.pct)+'%'+(u.week.resets&&u.week.resets>now?' · сброс через '+dh(u.week.resets-now):'');
+  });
+}
+setInterval(tick,1000);
+
+function closeAll(){document.querySelectorAll('.overlay').forEach(o=>o.style.display='none')}
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeAll()});
+
+// таймер
+function openT(id){
+  cur=id;$('tT').textContent='Таймер: '+S.accounts.find(x=>x.id===id).name;
+  const p=$('pre');p.innerHTML='';
+  [['5 ч',300],['4 ч',240],['3 ч',180],['2 ч',120],['1 ч',60],['30 м',30]].forEach(([t,m])=>{
+    const b=document.createElement('button');b.textContent=t;b.onclick=()=>setT(Date.now()+m*60000);p.appendChild(b)});
+  $('mT').style.display='flex';
+}
+function setT(u){api.timer(cur,u);closeAll()}
+function setClock(){
+  const v=$('clock').value;if(!v)return;
+  const [h,m]=v.split(':').map(Number),d=new Date();d.setHours(h,m,0,0);
+  if(d<=Date.now())d.setDate(d.getDate()+1);setT(d.getTime());
+}
+function setDur(){
+  const m=$('dur').value.match(/^(\d+)(?:[:.,ч\s]+(\d+))?/);if(!m)return;
+  setT(Date.now()+((+m[1])*60+(+(m[2]||0)))*60000);
+}
+
+// настройки
+const THEMES=[
+ ['#f2823a','#14161a','#ffb347','#ff5e62','Оранж'],['#4c8dff','#12161d','#6cb6ff','#8a7bff','Синий'],
+ ['#3fbf7f','#121816','#7be0a8','#3fb8c9','Зелёный'],['#a070ff','#16131c','#c3a1ff','#ff7ad9','Фиолет'],
+ ['#ff5c93','#1a1317','#ff9fc0','#ff5c93','Розовый'],['#d9632b','#f4f2ee','#e8742a','#c23b5e','Светлая']];
+const COLS=[['accent','Кнопки (акцент)'],['bg','Фон'],['card','Карточка аккаунта'],['name','Названия аккаунтов'],['ok','«Доступен»'],['wait','«Лимит»'],['titleA','Заголовок: цвет 1'],['titleB','Заголовок: цвет 2']];
+let deb,pend={};
+function colVal(k){
+  const s=S.settings;if(s[k])return s[k];
+  const light=lum(s.bg)>0.5,text=light?'#1a1a1a':'#e8e6e1';
+  return k==='name'?text:mix(s.bg,text,0.16);
+}
+function setCol(k,v){S.settings[k]=v;applyTheme(S.settings);pend[k]=v;clearTimeout(deb);deb=setTimeout(()=>{api.settings(pend);pend={}},200)}
+function openS(){
+  const g=$('themes');g.innerHTML='';
+  THEMES.forEach(([a,b,ta,tb,n])=>{
+    const bt=document.createElement('button');bt.className='sw';bt.title=n;
+    bt.style.background=`linear-gradient(135deg,${b} 50%,${a} 50%)`;
+    bt.onclick=()=>{const p={accent:a,bg:b,titleA:ta,titleB:tb,name:null,card:null};Object.assign(S.settings,p);applyTheme(S.settings);api.settings(p);openS()};
+    g.appendChild(bt)});
+  const c=$('cols');c.innerHTML='';
+  COLS.forEach(([k,t])=>{
+    const r=document.createElement('div');r.className='crow';
+    const sp=document.createElement('span');sp.textContent=t;
+    const i=document.createElement('input');i.type='color';i.value=colVal(k);
+    i.oninput=()=>setCol(k,i.value);
+    r.append(sp,i);c.appendChild(r)});
+  $('mS').style.display='flex';
+}
+function resetCols(){Object.assign(S.settings,DEF);applyTheme(S.settings);api.settings({...DEF});openS()}
+
+// подхватить чат
+function openH(){
+  const hb=$('hBody');hb.innerHTML='';$('hBtns').style.display='flex';
+  const others=S.accounts.filter(a=>a.id!==S.active).sort((a,b)=>limited(a)-limited(b));
+  if(!others.length){hb.innerHTML='<p class="hint">Сначала добавь второй аккаунт.</p>'}
+  others.forEach(a=>{
+    const b=document.createElement('button');b.className='pick';
+    const n=document.createElement('b');n.textContent=a.name;
+    const s=document.createElement('small');
+    if(limited(a)){s.textContent='Лимит: ещё '+fmt(a.until-Date.now());s.className='wait'}else{s.textContent='Доступен';s.className='ok'}
+    b.append(n,s);b.onclick=()=>runH(a.id);hb.appendChild(b);
+  });
+  $('mH').style.display='flex';
+}
+async function runH(id){
+  const hb=$('hBody');hb.innerHTML='<p class="hint">Переношу переписку… Не закрывай окно.</p>';$('hBtns').style.display='none';
+  let r;try{r=await api.handoff(id)}catch{r={ok:false,err:'Неизвестная ошибка.'}}
+  if(r.ok){closeAll();return}
+  hb.innerHTML='';const p=document.createElement('p');p.className='err';p.textContent=r.err;hb.appendChild(p);
+  const b=document.createElement('button');b.textContent='Закрыть';b.onclick=closeAll;hb.appendChild(b);
+}
+</script></body></html>
