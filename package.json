@@ -1,0 +1,34 @@
+{
+  "name": "claude-switcher",
+  "version": "1.3.2",
+  "description": "Переключатель аккаунтов Claude с таймерами лимитов",
+  "author": "me",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "local.claude.switcher",
+    "productName": "Claude Switcher",
+    "files": [
+      "main.js",
+      "preload.js",
+      "index.html",
+      "icon.ico",
+      "icon.png"
+    ],
+    "win": {
+      "target": "portable",
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "ClaudeSwitcher-v1.3.2.exe"
+    }
+  }
+}
