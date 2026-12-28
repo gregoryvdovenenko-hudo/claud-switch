@@ -1,13 +1,21 @@
 package com.claudeswitcher.app;
 
 import android.app.Activity;
+import android.app.AlarmManager;
 import android.app.AlertDialog;
+import android.app.PendingIntent;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -46,9 +54,27 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     static final String SITE = "https://claude.ai";
     static final int MAX_CHARS = 150000;
-    static final int BG = 0xFF14161A, PANEL = 0xFF1C1F25, LINE = 0xFF2A2E36, SEL = 0xFF262B33,
-            TXT = 0xFFE8E6E1, DIM = 0xFF8C919B, ACC = 0xFFF2823A,
+    // цвета интерфейса: пересчитываются из настроек в applyTheme()
+    int BG = 0xFF14161A, PANEL = 0xFF1C1F25, LINE = 0xFF2A2E36, SEL = 0xFF262B33,
+            TXT = 0xFFE8E6E1, DIM = 0xFF8C919B, ACC = 0xFFF2823A, ONACC = 0xFF111111,
             OK = 0xFF4FBF80, WAIT = 0xFFE0A030, ERR = 0xFFE5605A;
+    // выбранные пользователем цвета (0 = автоматически)
+    int sAccent = 0xFFF2823A, sBg = 0xFF14161A, sCard = 0, sName = 0, sOk = 0xFF4FBF80, sWait = 0xFFE0A030,
+            sTa = 0xFFFFB347, sTb = 0xFFFF5E62;
+
+    static final String[] THEME_NAMES = {"Оранжевая", "Синяя", "Зелёная", "Фиолетовая", "Розовая", "Светлая"};
+    static final int[][] THEMES = {
+            {0xFFF2823A, 0xFF14161A, 0xFFFFB347, 0xFFFF5E62},
+            {0xFF4C8DFF, 0xFF12161D, 0xFF6CB6FF, 0xFF8A7BFF},
+            {0xFF3FBF7F, 0xFF121816, 0xFF7BE0A8, 0xFF3FB8C9},
+            {0xFFA070FF, 0xFF16131C, 0xFFC3A1FF, 0xFFFF7AD9},
+            {0xFFFF5C93, 0xFF1A1317, 0xFFFF9FC0, 0xFFFF5C93},
+            {0xFFD9632B, 0xFFF4F2EE, 0xFFE8742A, 0xFFC23B5E}};
+    static final int[] PALETTE = {
+            0xFFF2823A, 0xFFFF5E62, 0xFFFF5C93, 0xFFA070FF, 0xFF4C8DFF, 0xFF3FB8C9, 0xFF3FBF7F, 0xFFE0A030,
+            0xFFE8E6E1, 0xFF8C919B, 0xFF14161A, 0xFF0E0F12, 0xFF12161D, 0xFF121816, 0xFF16131C, 0xFFF4F2EE};
+
+    interface ColorCb { void got(int color); }
 
     static class Acct {
         String id, name, cookies = "", usageErr;
@@ -104,6 +130,9 @@ public class MainActivity extends Activity {
     TextView tTitle, tSub;
     ScrollView panel;
     LinearLayout panelList;
+    FrameLayout rootView;
+    LinearLayout bar;
+    Button bMenu, bBack, bReload;
 
     final Runnable ticker = new Runnable() {
         @Override public void run() {
@@ -218,10 +247,13 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         sp = getSharedPreferences("cs", MODE_PRIVATE);
         load();
+        loadSettings();
+        applyTheme();
         buildUi();
-        buildPanel();
-        refreshToolbar();
+        restyle();
         web.loadUrl(SITE);
+        askNotificationPermission();
+        for (Acct a : accts) schedule(this, a.id, a.name, a.until);
     }
 
     @Override
@@ -269,24 +301,239 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------- настройки и тема ----------
+    static double lum(int c) {
+        return (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255.0;
+    }
+
+    static int mix(int a, int b, double t) {
+        int r = (int) Math.round(Color.red(a) * (1 - t) + Color.red(b) * t);
+        int g = (int) Math.round(Color.green(a) * (1 - t) + Color.green(b) * t);
+        int bl = (int) Math.round(Color.blue(a) * (1 - t) + Color.blue(b) * t);
+        return 0xFF000000 | (r << 16) | (g << 8) | bl;
+    }
+
+    void loadSettings() {
+        sAccent = sp.getInt("s_accent", sAccent);
+        sBg = sp.getInt("s_bg", sBg);
+        sCard = sp.getInt("s_card", 0);
+        sName = sp.getInt("s_name", 0);
+        sOk = sp.getInt("s_ok", sOk);
+        sWait = sp.getInt("s_wait", sWait);
+        sTa = sp.getInt("s_ta", sTa);
+        sTb = sp.getInt("s_tb", sTb);
+    }
+
+    void saveSettings() {
+        sp.edit().putInt("s_accent", sAccent).putInt("s_bg", sBg).putInt("s_card", sCard).putInt("s_name", sName)
+                .putInt("s_ok", sOk).putInt("s_wait", sWait).putInt("s_ta", sTa).putInt("s_tb", sTb).apply();
+    }
+
+    void applyTheme() {
+        boolean light = lum(sBg) > 0.5;
+        BG = sBg; ACC = sAccent; OK = sOk; WAIT = sWait;
+        TXT = light ? 0xFF1A1A1A : 0xFFE8E6E1;
+        DIM = light ? 0xFF666666 : 0xFF8C919B;
+        PANEL = mix(BG, TXT, 0.08);
+        SEL = mix(BG, TXT, 0.16);
+        LINE = mix(BG, TXT, 0.22);
+        ONACC = lum(ACC) > 0.6 ? 0xFF111111 : 0xFFFFFFFF;
+    }
+
+    void restyle() {
+        applyTheme();
+        rootView.setBackgroundColor(BG);
+        bar.setBackgroundColor(PANEL);
+        bMenu.setBackground(rr(ACC, 0, 8));
+        bMenu.setTextColor(ONACC);
+        bBack.setBackground(rr(SEL, 0, 8));
+        bBack.setTextColor(TXT);
+        bReload.setBackground(rr(SEL, 0, 8));
+        bReload.setTextColor(TXT);
+        tTitle.setTextColor(TXT);
+        panel.setBackgroundColor(BG);
+        web.setBackgroundColor(BG);
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
+        if (Build.VERSION.SDK_INT >= 23) {
+            View dv = getWindow().getDecorView();
+            int f = dv.getSystemUiVisibility();
+            dv.setSystemUiVisibility(lum(BG) > 0.5 ? (f | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR) : (f & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR));
+        }
+        buildPanel();
+        refreshToolbar();
+    }
+
+    void appearanceDialog() {
+        final String[] items = new String[THEME_NAMES.length + 2];
+        for (int i = 0; i < THEME_NAMES.length; i++) items[i] = "Тема: " + THEME_NAMES[i];
+        items[THEME_NAMES.length] = "Свои цвета…";
+        items[THEME_NAMES.length + 1] = "Сбросить всё";
+        dlg().setTitle("Внешний вид").setItems(items, new DialogInterface.OnClickListener() {
+            @Override public void onClick(DialogInterface d, int which) {
+                if (which < THEMES.length) {
+                    sAccent = THEMES[which][0]; sBg = THEMES[which][1];
+                    sTa = THEMES[which][2]; sTb = THEMES[which][3];
+                    sCard = 0; sName = 0;
+                    saveSettings();
+                    restyle();
+                } else if (which == THEMES.length) {
+                    colorsDialog();
+                } else {
+                    sAccent = 0xFFF2823A; sBg = 0xFF14161A; sCard = 0; sName = 0;
+                    sOk = 0xFF4FBF80; sWait = 0xFFE0A030; sTa = 0xFFFFB347; sTb = 0xFFFF5E62;
+                    saveSettings();
+                    restyle();
+                }
+            }
+        }).show();
+    }
+
+    void colorsDialog() {
+        final String[] names = {"Кнопки (акцент)", "Фон", "Карточка аккаунта", "Названия аккаунтов",
+                "Надпись «Доступен»", "Надпись «Лимит»", "Заголовок: цвет 1", "Заголовок: цвет 2"};
+        dlg().setTitle("Свои цвета").setItems(names, new DialogInterface.OnClickListener() {
+            @Override public void onClick(DialogInterface d, final int which) {
+                int cur;
+                switch (which) {
+                    case 0: cur = sAccent; break;
+                    case 1: cur = sBg; break;
+                    case 2: cur = sCard != 0 ? sCard : SEL; break;
+                    case 3: cur = sName != 0 ? sName : TXT; break;
+                    case 4: cur = sOk; break;
+                    case 5: cur = sWait; break;
+                    case 6: cur = sTa; break;
+                    default: cur = sTb; break;
+                }
+                colorDialog(names[which], cur, new ColorCb() {
+                    @Override public void got(int c) {
+                        switch (which) {
+                            case 0: sAccent = c; break;
+                            case 1: sBg = c; break;
+                            case 2: sCard = c; break;
+                            case 3: sName = c; break;
+                            case 4: sOk = c; break;
+                            case 5: sWait = c; break;
+                            case 6: sTa = c; break;
+                            default: sTb = c; break;
+                        }
+                        saveSettings();
+                        restyle();
+                    }
+                });
+            }
+        }).show();
+    }
+
+    void colorDialog(String title, int cur, final ColorCb cb) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), 0);
+        final EditText et = new EditText(this);
+        et.setSingleLine(true);
+        et.setText(String.format(Locale.US, "#%06X", cur & 0xFFFFFF));
+        box.addView(et);
+        for (int r = 0; r < 2; r++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (int k = 0; k < 8; k++) {
+                final int col = PALETTE[r * 8 + k];
+                View sw = new View(this);
+                sw.setBackground(rr(col, LINE, 6));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(32), 1f);
+                lp.setMargins(dp(2), dp(6), dp(2), dp(2));
+                sw.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        et.setText(String.format(Locale.US, "#%06X", col & 0xFFFFFF));
+                    }
+                });
+                row.addView(sw, lp);
+            }
+            box.addView(row);
+        }
+        dlg().setTitle(title).setView(box).setPositiveButton("Ок", new DialogInterface.OnClickListener() {
+            @Override public void onClick(DialogInterface d, int w) {
+                try {
+                    cb.got(Color.parseColor(et.getText().toString().trim()));
+                } catch (Exception e) {
+                    toast("Неверный цвет. Пример: #F2823A");
+                }
+            }
+        }).setNegativeButton("Отмена", null).show();
+    }
+
+    // ---------- уведомления о сбросе лимита ----------
+    void askNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 7);
+        }
+    }
+
+    static void schedule(Context c, String id, String name, long until) {
+        AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        Intent i = new Intent(c, AlarmReceiver.class);
+        i.putExtra("id", id);
+        i.putExtra("name", name);
+        PendingIntent pi = PendingIntent.getBroadcast(c, id.hashCode(), i,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        if (until > System.currentTimeMillis()) {
+            if (Build.VERSION.SDK_INT >= 23) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, until, pi);
+            else am.set(AlarmManager.RTC_WAKEUP, until, pi);
+        } else {
+            am.cancel(pi);
+        }
+    }
+
+    static void clearUntil(Context c, String id) {
+        try {
+            SharedPreferences p = c.getSharedPreferences("cs", MODE_PRIVATE);
+            String s = p.getString("accts", null);
+            if (s == null) return;
+            JSONArray arr = new JSONArray(s);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                if (o.optString("id").equals(id)) {
+                    o.put("until", 0);
+                    o.put("auto", false);
+                }
+            }
+            p.edit().putString("accts", arr.toString()).apply();
+        } catch (Exception e) { /* ignore */ }
+    }
+
+    static void rescheduleAll(Context c) {
+        try {
+            String s = c.getSharedPreferences("cs", MODE_PRIVATE).getString("accts", null);
+            if (s == null) return;
+            JSONArray arr = new JSONArray(s);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                schedule(c, o.optString("id"), o.optString("name", "Аккаунт"), o.optLong("until", 0));
+            }
+        } catch (Exception e) { /* ignore */ }
+    }
+
     // ---------- интерфейс ----------
     void buildUi() {
-        FrameLayout root = new FrameLayout(this);
+        final FrameLayout root = new FrameLayout(this);
+        rootView = root;
         root.setBackgroundColor(BG);
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         root.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        LinearLayout bar = new LinearLayout(this);
+        bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setBackgroundColor(PANEL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(8), 0, dp(8), 0);
 
-        Button bMenu = btn("☰", ACC, 0, 0xFF111111);
-        Button bBack = btn("←", SEL, 0, TXT);
-        Button bReload = btn("⟳", SEL, 0, TXT);
+        bMenu = btn("☰", ACC, 0, ONACC);
+        bBack = btn("←", SEL, 0, TXT);
+        bReload = btn("⟳", SEL, 0, TXT);
         bMenu.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         bBack.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         bReload.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
@@ -454,10 +701,12 @@ public class MainActivity extends Activity {
         panelList.removeAllViews();
         holders.clear();
 
-        TextView head = tv("Аккаунты", 22, TXT, true);
+        TextView head = tv("Claude Switcher", 30, TXT, true);
+        head.getPaint().setShader(new LinearGradient(0, 0, head.getPaint().measureText("Claude Switcher"), 0, sTa, sTb, Shader.TileMode.CLAMP));
         panelList.addView(head);
+        panelList.addView(tv("Аккаунты и лимиты", 13, DIM, false));
 
-        Button add = btn("＋ Добавить аккаунт", ACC, 0, 0xFF111111);
+        Button add = btn("＋ Добавить аккаунт", ACC, 0, ONACC);
         add.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         add.setTypeface(Typeface.DEFAULT_BOLD);
         LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
@@ -472,9 +721,11 @@ public class MainActivity extends Activity {
             card.setOrientation(LinearLayout.VERTICAL);
             card.setPadding(dp(14), dp(12), dp(14), dp(12));
             boolean act = a.id.equals(activeId);
-            card.setBackground(rr(act ? SEL : PANEL, act ? ACC : LINE, 10));
+            int cardAct = sCard != 0 ? sCard : SEL;
+            int cardOff = sCard != 0 ? mix(sCard, BG, 0.45) : PANEL;
+            card.setBackground(rr(act ? cardAct : cardOff, act ? ACC : LINE, 10));
 
-            TextView name = tv(a.name + (act ? "  ●" : ""), 18, TXT, true);
+            TextView name = tv(a.name + (act ? "  ●" : ""), 18, sName != 0 ? sName : TXT, true);
             card.addView(name);
 
             Holder hd = new Holder();
@@ -533,6 +784,14 @@ public class MainActivity extends Activity {
         panelList.addView(hand, hlp);
         hand.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { handoffDialog(); }
+        });
+
+        Button look = btn("🎨 Внешний вид", BG, LINE, TXT);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        llp.topMargin = dp(10);
+        panelList.addView(look, llp);
+        look.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { appearanceDialog(); }
         });
 
         TextView hint = tv("Вход через Google в окне приложения часто блокируется. Входи по e-mail и коду из письма.", 12, DIM, false);
@@ -609,13 +868,14 @@ public class MainActivity extends Activity {
     }
 
     void timerDialog(final Acct a) {
-        final String[] items = {"5 часов", "4 часа", "3 часа", "2 часа", "1 час", "30 минут", "Снять таймер"};
-        final long[] mins = {300, 240, 180, 120, 60, 30, 0};
+        final String[] items = {"5 часов", "4 часа", "3 часа", "2 часа", "1 час", "30 минут", "1 минута (проверка уведомления)", "Снять таймер"};
+        final long[] mins = {300, 240, 180, 120, 60, 30, 1, 0};
         dlg().setTitle("Таймер: " + a.name).setItems(items, new DialogInterface.OnClickListener() {
             @Override public void onClick(DialogInterface d, int which) {
                 a.until = mins[which] == 0 ? 0 : System.currentTimeMillis() + mins[which] * 60000L;
                 a.auto = false;
                 save();
+                schedule(MainActivity.this, a.id, a.name, a.until);
                 updateHolders();
                 refreshToolbar();
             }
@@ -633,6 +893,7 @@ public class MainActivity extends Activity {
                         if (n.length() > 0) {
                             a.name = n;
                             save();
+                            schedule(MainActivity.this, a.id, a.name, a.until);
                             buildPanel();
                             refreshToolbar();
                         }
@@ -654,6 +915,7 @@ public class MainActivity extends Activity {
                             for (Acct x : accts) if (x != a) { other = x; break; }
                             if (other != null) switchTo(other.id, null);
                         }
+                        schedule(MainActivity.this, a.id, a.name, 0);
                         accts.remove(a);
                         save();
                         buildPanel();
@@ -765,6 +1027,7 @@ public class MainActivity extends Activity {
                 a.auto = false;
             }
             save();
+            schedule(this, a.id, a.name, a.until);
             updateHolders();
             refreshToolbar();
         } catch (Exception e) { /* ignore */ }
