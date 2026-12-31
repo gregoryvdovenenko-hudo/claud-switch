@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlarmManager;
 import android.app.AlertDialog;
 import android.app.PendingIntent;
+import android.app.TimePickerDialog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
@@ -19,12 +20,14 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -39,6 +42,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.TimePicker;
 import android.widget.Toast;
 
 import org.json.JSONArray;
@@ -47,6 +51,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
@@ -123,6 +128,7 @@ public class MainActivity extends Activity {
     boolean handoffArmed, pollSoon;
     long lastPoll, lastCookieSave, pageDoneAt;
     ValueCallback<Uri[]> fileCb;
+    PermissionRequest pendingPerm;
 
     final Handler h = new Handler(Looper.getMainLooper());
     WebView web;
@@ -298,6 +304,20 @@ public class MainActivity extends Activity {
             fileCb = null;
         } else {
             super.onActivityResult(req, res, data);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        if (code == 8 && pendingPerm != null) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+                pendingPerm.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+            } else {
+                pendingPerm.deny();
+                toast("Без доступа к микрофону диктовка не работает. Разреши его в настройках телефона.");
+            }
+            pendingPerm = null;
         }
     }
 
@@ -674,6 +694,28 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onPermissionRequest(final PermissionRequest req) {
+                String host = req.getOrigin() == null || req.getOrigin().getHost() == null ? "" : req.getOrigin().getHost();
+                boolean ours = host.equals("claude.ai") || host.endsWith(".claude.ai");
+                boolean audio = false;
+                for (String r : req.getResources()) {
+                    if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) audio = true;
+                }
+                if (!ours || !audio) {
+                    req.deny();
+                    return;
+                }
+                if (Build.VERSION.SDK_INT < 23
+                        || checkSelfPermission("android.permission.RECORD_AUDIO") == PackageManager.PERMISSION_GRANTED) {
+                    req.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                } else {
+                    if (pendingPerm != null) pendingPerm.deny();
+                    pendingPerm = req;
+                    requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, 8);
+                }
+            }
+
+            @Override
             public boolean onShowFileChooser(WebView w, ValueCallback<Uri[]> cb, FileChooserParams p) {
                 if (fileCb != null) fileCb.onReceiveValue(null);
                 fileCb = cb;
@@ -867,19 +909,76 @@ public class MainActivity extends Activity {
         switchTo(a.id, null);
     }
 
+    void applyTimer(Acct a, long untilMs) {
+        a.until = untilMs;
+        a.auto = false;
+        save();
+        schedule(MainActivity.this, a.id, a.name, a.until);
+        updateHolders();
+        refreshToolbar();
+        if (untilMs > 0) toast("Таймер поставлен: " + a.name + ", ещё " + hm(untilMs - System.currentTimeMillis()));
+    }
+
     void timerDialog(final Acct a) {
-        final String[] items = {"5 часов", "4 часа", "3 часа", "2 часа", "1 час", "30 минут", "1 минута (проверка уведомления)", "Снять таймер"};
-        final long[] mins = {300, 240, 180, 120, 60, 30, 1, 0};
+        final String[] items = {"5 часов", "4 часа", "3 часа", "2 часа", "1 час", "30 минут",
+                "Своё время (часы и минуты)…", "Сбросится в определённое время…",
+                "1 минута (проверка уведомления)", "Снять таймер"};
+        final long[] mins = {300, 240, 180, 120, 60, 30, -1, -2, 1, 0};
         dlg().setTitle("Таймер: " + a.name).setItems(items, new DialogInterface.OnClickListener() {
             @Override public void onClick(DialogInterface d, int which) {
-                a.until = mins[which] == 0 ? 0 : System.currentTimeMillis() + mins[which] * 60000L;
-                a.auto = false;
-                save();
-                schedule(MainActivity.this, a.id, a.name, a.until);
-                updateHolders();
-                refreshToolbar();
+                long m = mins[which];
+                if (m == -1) customTimerDialog(a);
+                else if (m == -2) clockTimerDialog(a);
+                else applyTimer(a, m == 0 ? 0 : System.currentTimeMillis() + m * 60000L);
             }
         }).show();
+    }
+
+    void customTimerDialog(final Acct a) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setPadding(dp(20), dp(12), dp(20), 0);
+        final EditText eh = new EditText(this);
+        eh.setInputType(InputType.TYPE_CLASS_NUMBER);
+        eh.setHint("часы");
+        eh.setGravity(Gravity.CENTER);
+        final EditText em = new EditText(this);
+        em.setInputType(InputType.TYPE_CLASS_NUMBER);
+        em.setHint("минуты");
+        em.setGravity(Gravity.CENTER);
+        box.addView(eh, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        box.addView(tv("  :  ", 20, 0xFFE8E6E1, true));
+        box.addView(em, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        dlg().setTitle("Через сколько сбросится?").setView(box)
+                .setPositiveButton("Запустить", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        long hh = 0, mm = 0;
+                        try { hh = Long.parseLong(eh.getText().toString().trim()); } catch (Exception e) { /* пусто */ }
+                        try { mm = Long.parseLong(em.getText().toString().trim()); } catch (Exception e) { /* пусто */ }
+                        long total = hh * 60 + mm;
+                        if (total <= 0) {
+                            toast("Укажи время: например 2 часа 30 минут");
+                            return;
+                        }
+                        applyTimer(a, System.currentTimeMillis() + total * 60000L);
+                    }
+                }).setNegativeButton("Отмена", null).show();
+    }
+
+    void clockTimerDialog(final Acct a) {
+        Calendar now = Calendar.getInstance();
+        new TimePickerDialog(this, android.R.style.Theme_Material_Dialog_Alert, new TimePickerDialog.OnTimeSetListener() {
+            @Override public void onTimeSet(TimePicker v, int hh, int mm) {
+                Calendar c = Calendar.getInstance();
+                c.set(Calendar.HOUR_OF_DAY, hh);
+                c.set(Calendar.MINUTE, mm);
+                c.set(Calendar.SECOND, 0);
+                c.set(Calendar.MILLISECOND, 0);
+                if (c.getTimeInMillis() <= System.currentTimeMillis()) c.add(Calendar.DAY_OF_YEAR, 1);
+                applyTimer(a, c.getTimeInMillis());
+            }
+        }, now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE), true).show();
     }
 
     void renameDialog(final Acct a) {
